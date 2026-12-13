@@ -2,69 +2,133 @@ package com.example.multiclone
 
 import android.content.Context
 import android.content.Intent
-import android.graphics.Matrix
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.graphics.Matrix
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 
-/**
- * Bir klonun gerçek canlı görüntüsü: uygulamaya ait bir VirtualDisplay'in yüzeyi bu SurfaceView'a bağlanır.
- * Dokunmalar, klon sürecindeki ClientHook'a yayın (broadcast) ile iletilir.
- */
+/** A low-resolution, app-owned virtual display for one BlackBox user. */
 class PaneView(ctx: Context, val userId: Int) : SurfaceView(ctx), SurfaceHolder.Callback {
     var displayId = -1
         private set
     var onTouched: (() -> Unit)? = null
-    var scale = 0.6f // düşük çözünürlük: GPU/CPU yükünü azaltır
+    var onDisplayReady: ((Int) -> Unit)? = null
+    var onDisplayError: ((Throwable) -> Unit)? = null
+
+    // Each pane is half its cell width/height (about one quarter of its pixels).
+    var scale = 0.5f
 
     private var vd: VirtualDisplay? = null
     private var vdW = 0
     private var vdH = 0
+    private var displayRequested = false
 
     init { holder.addCallback(this) }
 
-    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
-        super.onSizeChanged(w, h, ow, oh)
-        if (vdW == 0 && w > 0 && h > 0) {
-            vdW = maxOf(320, (w * scale).toInt())
-            vdH = maxOf(320, (h * scale).toInt())
-            holder.setFixedSize(vdW, vdH) // görüntü sabit boyutlu; ekrana ölçeklenir
+    /** Request a non-mirroring, app-owned display; no screen-capture permission is needed. */
+    fun requestDisplay() {
+        displayRequested = true
+        createDisplayIfReady()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (w <= 0 || h <= 0) return
+
+        val newW = maxOf(240, (w * scale).toInt())
+        val newH = maxOf(180, (h * scale).toInt())
+        if (newW != vdW || newH != vdH) {
+            vdW = newW
+            vdH = newH
+            holder.setFixedSize(vdW, vdH)
+            try {
+                vd?.resize(vdW, vdH, densityDpi())
+            } catch (t: Throwable) {
+                onDisplayError?.invoke(t)
+            }
+        }
+        createDisplayIfReady()
+    }
+
+    override fun surfaceCreated(holder: SurfaceHolder) {
+        createDisplayIfReady()
+    }
+
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+        val current = vd
+        if (current != null && holder.surface.isValid) {
+            try {
+                current.setSurface(holder.surface)
+            } catch (t: Throwable) {
+                onDisplayError?.invoke(t)
+            }
+        } else {
+            createDisplayIfReady()
         }
     }
 
-    override fun surfaceCreated(h: SurfaceHolder) {
-        val existing = vd
-        if (existing != null) { existing.surface = h.surface; return }
-        if (vdW == 0) return
-        val dm = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
-        val dpi = (resources.displayMetrics.densityDpi * scale).toInt().coerceAtLeast(120)
-        val flags = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC or DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
-        val d = dm.createVirtualDisplay("mc_$userId", vdW, vdH, dpi, h.surface, flags)
-        vd = d
-        displayId = d?.display?.displayId ?: -1
+    override fun surfaceDestroyed(holder: SurfaceHolder) {
+        try { vd?.setSurface(null) } catch (_: Throwable) { }
     }
 
-    override fun surfaceChanged(h: SurfaceHolder, f: Int, w: Int, hh: Int) {}
+    private fun densityDpi(): Int =
+        (resources.displayMetrics.densityDpi * scale).toInt().coerceAtLeast(100)
 
-    override fun surfaceDestroyed(h: SurfaceHolder) { vd?.surface = null }
+    private fun createDisplayIfReady() {
+        if (!displayRequested || vd != null || vdW <= 0 || vdH <= 0 || !holder.surface.isValid) return
+        try {
+            val dm = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+            // PUBLIC lets the guest activity open a window; OWN_CONTENT_ONLY prevents mirroring
+            // the phone's real screen into the pane. Do not add AUTO_MIRROR.
+            val flags = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC or
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
+            val created = dm.createVirtualDisplay(
+                "multiclone_${userId + 1}", vdW, vdH, densityDpi(), holder.surface, flags
+            ) ?: throw IllegalStateException("Android sanal ekran oluşturamadı")
 
-    fun release() { vd?.release(); vd = null; displayId = -1 }
+            val id = created.display?.displayId ?: -1
+            if (id <= 0) {
+                created.release()
+                throw IllegalStateException("Android geçerli bir ekran kimliği döndürmedi")
+            }
+            vd = created
+            displayId = id
+            onDisplayReady?.invoke(id)
+        } catch (t: Throwable) {
+            displayRequested = false
+            displayId = -1
+            onDisplayError?.invoke(t)
+        }
+    }
+
+    fun releaseDisplay() {
+        displayRequested = false
+        try { vd?.release() } catch (_: Throwable) { }
+        vd = null
+        displayId = -1
+    }
+
+    fun release() = releaseDisplay()
 
     override fun onTouchEvent(ev: MotionEvent): Boolean {
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) onTouched?.invoke()
         if (vdW == 0 || width == 0 || height == 0) return true
-        val m = Matrix().apply { setScale(vdW.toFloat() / width, vdH.toFloat() / height) }
-        val c = MotionEvent.obtain(ev)
-        c.transform(m)
-        context.sendBroadcast(
-            Intent(TouchBridge.touchAction(context.packageName, userId))
-                .setPackage(context.packageName)
-                .putExtra("ev", c),
-            TouchBridge.permission(context.packageName)
-        )
-        c.recycle()
+
+        val matrix = Matrix().apply { setScale(vdW.toFloat() / width, vdH.toFloat() / height) }
+        val copy = MotionEvent.obtain(ev)
+        copy.transform(matrix)
+        try {
+            context.sendBroadcast(
+                Intent(TouchBridge.touchAction(context.packageName, userId))
+                    .setPackage(context.packageName)
+                    .putExtra("ev", copy),
+                TouchBridge.permission(context.packageName)
+            )
+        } finally {
+            copy.recycle()
+        }
         return true
     }
 }

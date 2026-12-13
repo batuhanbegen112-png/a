@@ -3,6 +3,8 @@ package com.example.multiclone
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 /** root: "ext" (Android/data), "int" (dahili veri), "obb". rel: kökten göreli yol. */
 data class ShareEntry(val root: String, val rel: String, val sha: String)
@@ -45,4 +47,29 @@ class ShareManifest(private val file: File) {
         tmp.writeText(o.toString())
         tmp.renameTo(file)
     }
+    @Synchronized
+    fun replacePackage(pkg: String, entries: List<ShareEntry>) {
+        val current = load()
+        if (entries.isEmpty()) current.remove(pkg) else current[pkg] = entries.toMutableList()
+        val out = JSONObject()
+        for ((key, value) in current) {
+            val array = JSONArray()
+            for (entry in value) {
+                array.put(JSONObject().put("root", entry.root).put("rel", entry.rel).put("sha", entry.sha))
+            }
+            out.put(key, array)
+        }
+        file.parentFile?.mkdirs()
+        val tmp = File(file.path + ".tmp")
+        tmp.writeText(out.toString())
+        try {
+            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        } catch (_: Exception) {
+            if (!tmp.renameTo(file)) {
+                tmp.delete()
+                throw IllegalStateException("Paylaşım listesi kaydedilemedi")
+            }
+        }
+    }
+
 }

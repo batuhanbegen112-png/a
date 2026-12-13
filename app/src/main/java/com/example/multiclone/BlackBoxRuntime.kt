@@ -22,7 +22,7 @@ class BlackBoxRuntime(
             val intent = BlackBoxCore.getBPackageManager().getLaunchIntentForPackage(p, cloneId)
                 ?: return Result.failure(IllegalStateException("Başlatma intent'i bulunamadı"))
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            intent.putExtra("mc_display_id", did) // çekirdek yaması bunu okuyup sanal ekrana açar
+            intent.putExtra("mc_display_id", did) // çekirdek yamasıyla doğru VirtualDisplay'e yönlendirilir
             BlackBoxCore.getBActivityManager().startActivity(intent, cloneId)
             return Result.success(Unit)
         } catch (e: Throwable) {

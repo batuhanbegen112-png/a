@@ -46,7 +46,7 @@ object GameInstaller {
                 pkg = res.packageName
             }
             val p = pkg ?: throw IOException("Paket adı alınamadı")
-            if (obb.isNotEmpty()) { extractObb(z, obb, p); note += " OBB dosyaları çıkarıldı." }
+            if (obb.isNotEmpty()) { extractObb(z, obb, p, users); note += " OBB dosyaları dört klona çıkarıldı." }
             return Installed(p, note)
         } finally {
             z.close(); input.delete(); work.deleteRecursively()
@@ -97,16 +97,24 @@ object GameInstaller {
         z.getInputStream(e).use { i -> out.outputStream().use { o -> i.copyTo(o, 1 shl 16) } }
     }
 
-    private fun extractObb(z: ZipFile, names: List<String>, pkg: String) {
-        val dir = BEnvironment.getExternalObbDir(pkg, 0)
-        for (n in names) {
-            val e = z.getEntry(n) ?: continue
-            val after = n.replace('\\', '/').let { it.substring(it.indexOf("Android/obb/", ignoreCase = true) + 12) }
-            val rel = after.substringAfter('/', after)
-            val out = File(dir, rel)
-            // Zip-slip koruması
-            if (!out.canonicalPath.startsWith(dir.canonicalPath)) continue
-            extract(z, e, out)
+    private fun extractObb(z: ZipFile, names: List<String>, pkg: String, users: Int) {
+        for (userId in 0 until users) {
+            val dir = BEnvironment.getExternalObbDir(pkg, userId)
+            if (!dir.exists() && !dir.mkdirs()) throw IOException("OBB klasörü oluşturulamadı: klon ${userId + 1}")
+            val rootPath = dir.canonicalFile.path + File.separator
+            for (name in names) {
+                val entry = z.getEntry(name) ?: continue
+                val normalized = name.replace('\\', '/')
+                val marker = normalized.indexOf("Android/obb/", ignoreCase = true)
+                if (marker < 0) continue
+                val afterRoot = normalized.substring(marker + "Android/obb/".length)
+                val relative = afterRoot.substringAfter('/', "")
+                if (relative.isBlank()) continue
+                val output = File(dir, relative)
+                val canonical = output.canonicalFile.path
+                if (!canonical.startsWith(rootPath)) continue
+                extract(z, entry, output)
+            }
         }
     }
 

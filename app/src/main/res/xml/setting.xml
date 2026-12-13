@@ -10,14 +10,7 @@
                 android:key="gms_manager"
                 android:title="@string/gms_manager"
                 android:summary="@string/jump_gms"/>
-
-
-
-        <SwitchPreferenceCompat
-                app:key="root_hide"
-                app:title="@string/hide_root" />
-
-        <SwitchPreferenceCompat
+<SwitchPreferenceCompat
                 app:key="daemon_enable"
                 app:title="@string/daemon_enable" />
 
@@ -25,12 +18,6 @@
                 app:key="use_vpn_network"
                 app:title="@string/use_vpn_network"
                 app:summary="@string/use_vpn_network_summary" />
-
-        <SwitchPreferenceCompat
-                app:key="disable_flag_secure"
-                app:title="@string/disable_flag_secure"
-                app:summary="@string/disable_flag_secure_summary" />
-
-    </PreferenceCategory>
+</PreferenceCategory>
 
 </PreferenceScreen>

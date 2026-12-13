@@ -24,4 +24,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "build-${{ github.run_number }}" app/build/outputs/apk/debug/*.apk \
-            --title "MultiClone build ${{ github.run_number }}" --notes "Debug APK"
+            --title "MultiClone 4-pane build ${{ github.run_number }}" --notes "Debug APK"

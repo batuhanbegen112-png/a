@@ -5,34 +5,88 @@ import java.io.File
 import java.nio.file.Files
 
 /**
- * Klonların sanal veri dizinlerini tarar; 50 MB üstü, kararlı, hesaba özel olmayan dosyaları
- * ortak depoya taşır ve manifest'e yazar. Sonraki başlatmalarda ClientHook bu dosyaları
- * tüm klonlar için aynı blob'a yönlendirir. KLONLAR DURDURULMUŞ OLMALIDIR.
+ * Finds large, stable game assets in any clone. A path is shared only when every
+ * clone that already has that path contains the same SHA-256 content. Missing
+ * copies are allowed, so one clone can seed a common asset for the other three.
+ * Originals are never deleted or changed.
  */
 object ResourceCapture {
-    private val SKIP = listOf("/cache/", "/shared_prefs/", "/databases/", "/no_backup/", "/code_cache/")
+    private val SKIP_SEGMENTS = setOf("cache", "shared_prefs", "databases", "no_backup", "code_cache")
 
-    fun roots(pkg: String, user: Int): List<Pair<String, File>> = listOf(
-        "ext" to BEnvironment.getExternalDataDir(pkg, user),
-        "int" to BEnvironment.getDataDir(pkg, user),
-        "obb" to BEnvironment.getExternalObbDir(pkg, user)
-    )
+    private fun root(pkg: String, user: Int, rootName: String): File = when (rootName) {
+        "ext" -> BEnvironment.getExternalDataDir(pkg, user)
+        "obb" -> BEnvironment.getExternalObbDir(pkg, user)
+        else -> throw IllegalArgumentException("Bilinmeyen kaynak klasörü")
+    }
 
-    fun run(store: SharedResourceStore, manifest: ShareManifest, pkg: String, users: Int, minAgeMs: Long = 30_000L): Int {
-        var n = 0
+    fun run(
+        store: SharedResourceStore,
+        manifest: ShareManifest,
+        pkg: String,
+        users: Int,
+        minAgeMs: Long = 30_000L
+    ): Int {
+        require(users > 0) { "Klon sayısı geçersiz" }
         val now = System.currentTimeMillis()
-        for (u in 0 until users) for ((rootName, dir) in roots(pkg, u)) {
-            if (!dir.exists()) continue
-            for (f in dir.walkTopDown()) {
-                if (!f.isFile || Files.isSymbolicLink(f.toPath())) continue
-                val rel = f.relativeTo(dir).path.replace(File.separatorChar, '/')
-                if (SKIP.any { "/$rel".contains(it) }) continue
-                if (now - f.lastModified() < minAgeMs) continue
-                val e = store.adopt(f, f.name) ?: continue
-                manifest.add(pkg, ShareEntry(rootName, rel, e.sha256))
-                n++
+        val sharedEntries = ArrayList<ShareEntry>()
+
+        for (rootName in listOf("ext", "obb")) {
+            val perUser = (0 until users).map { user -> root(pkg, user, rootName) }
+            val candidates = LinkedHashMap<String, File>()
+
+            // Use the first available copy as the source; it need not be clone 1.
+            for (sourceRoot in perUser) {
+                if (!sourceRoot.isDirectory) continue
+                for ((relativePath, file) in collect(sourceRoot, now, minAgeMs)) {
+                    if (!candidates.containsKey(relativePath)) candidates[relativePath] = file
+                }
+            }
+
+            for ((relativePath, sourceFile) in candidates) {
+                val sourceHash = SharedResourceStore.sha256(sourceFile)
+                var valid = true
+
+                // If another clone already has this path, require an exact content match.
+                for (cloneRoot in perUser) {
+                    val candidate = File(cloneRoot, relativePath)
+                    if (candidate.absoluteFile == sourceFile.absoluteFile || !candidate.exists()) continue
+                    val rootPath = try { cloneRoot.canonicalFile.path + File.separator } catch (_: Exception) { "" }
+                    val candidatePath = try { candidate.canonicalFile.path } catch (_: Exception) { "" }
+                    if (!candidate.isFile || Files.isSymbolicLink(candidate.toPath()) ||
+                        rootPath.isEmpty() || !candidatePath.startsWith(rootPath) ||
+                        now - candidate.lastModified() < minAgeMs ||
+                        candidate.length() != sourceFile.length() ||
+                        SharedResourceStore.sha256(candidate) != sourceHash) {
+                        valid = false
+                        break
+                    }
+                }
+                if (!valid) continue
+
+                val entry = store.importFile(sourceFile, sourceFile.name) ?: continue
+                if (entry.sha256 != sourceHash) continue
+                sharedEntries.add(ShareEntry(rootName, relativePath, entry.sha256))
             }
         }
-        return n
+
+        manifest.replacePackage(pkg, sharedEntries)
+        return sharedEntries.size
+    }
+
+    private fun collect(root: File, now: Long, minAgeMs: Long): Map<String, File> {
+        val result = LinkedHashMap<String, File>()
+        val rootPath = try { root.canonicalFile.path + File.separator } catch (_: Exception) { return result }
+        root.walkTopDown().forEach { file ->
+            if (!file.isFile || Files.isSymbolicLink(file.toPath())) return@forEach
+            val filePath = try { file.canonicalFile.path } catch (_: Exception) { return@forEach }
+            if (!filePath.startsWith(rootPath)) return@forEach
+            val relative = file.relativeTo(root).path.replace(File.separatorChar, '/')
+            if (relative.split('/').any { it.lowercase() in SKIP_SEGMENTS }) return@forEach
+            if (now - file.lastModified() < minAgeMs) return@forEach
+            if (SharedResourceStore.tierOf(file.length()) == null) return@forEach
+            if (!SharedResourceStore.eligible(file, file.name)) return@forEach
+            result[relative] = file
+        }
+        return result
     }
 }

@@ -53,9 +53,6 @@ public class IWindowSessionProxy extends BinderInvocationStub {
                 if (arg instanceof WindowManager.LayoutParams) {
                     WindowManager.LayoutParams lp = (WindowManager.LayoutParams) arg;
                     lp.packageName = BlackBoxCore.getHostPkg();
-                    if (BlackBoxCore.get().isDisableFlagSecure()) {
-                        lp.flags &= ~WindowManager.LayoutParams.FLAG_SECURE;
-                    }
                 }
             }
             return method.invoke(who, args);
@@ -70,17 +67,7 @@ public class IWindowSessionProxy extends BinderInvocationStub {
     public static class Relayout extends MethodHook {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            for (Object arg : args) {
-                if (arg == null) {
-                    continue;
-                }
-                if (arg instanceof WindowManager.LayoutParams) {
-                    WindowManager.LayoutParams lp = (WindowManager.LayoutParams) arg;
-                    if (BlackBoxCore.get().isDisableFlagSecure()) {
-                        lp.flags &= ~WindowManager.LayoutParams.FLAG_SECURE;
-                    }
-                }
-            }
+            // Preserve the app's original window flags, including FLAG_SECURE.
             return method.invoke(who, args);
         }
     }

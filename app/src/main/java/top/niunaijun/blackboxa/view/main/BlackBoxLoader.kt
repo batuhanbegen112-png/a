@@ -15,49 +15,12 @@ import top.niunaijun.blackboxa.biz.cache.AppSharedPreferenceDelegate
 
 class BlackBoxLoader {
 
-    private var mHideRoot by AppSharedPreferenceDelegate(App.getContext(), false)
-
     private var mDaemonEnable by AppSharedPreferenceDelegate(App.getContext(), false)
     private var mShowShortcutPermissionDialog by AppSharedPreferenceDelegate(App.getContext(), true)
 
     
     private var mUseVpnNetwork by AppSharedPreferenceDelegate(App.getContext(), false)
 
-    private var mDisableFlagSecure by AppSharedPreferenceDelegate(App.getContext(), false)
-
-    fun hideRoot(): Boolean {
-        return try {
-            mHideRoot
-        } catch (e: Exception) {
-            Log.e(TAG, "Error getting hideRoot: ${e.message}")
-            false
-        }
-    }
-
-    fun invalidHideRoot(hideRoot: Boolean) {
-        try {
-            this.mHideRoot = hideRoot
-        } catch (e: Exception) {
-            Log.e(TAG, "Error setting hideRoot: ${e.message}")
-        }
-    }
-
-    fun disableFlagSecure(): Boolean {
-        return try {
-            mDisableFlagSecure
-        } catch (e: Exception) {
-            Log.e(TAG, "Error getting disableFlagSecure: ${e.message}")
-            false
-        }
-    }
-
-    fun invalidDisableFlagSecure(disable: Boolean) {
-        try {
-            this.mDisableFlagSecure = disable
-        } catch (e: Exception) {
-            Log.e(TAG, "Error setting disableFlagSecure: ${e.message}")
-        }
-    }
 
     fun daemonEnable(): Boolean {
         return try {
@@ -235,15 +198,6 @@ class BlackBoxLoader {
                                     }
                                 }
 
-                                override fun isHideRoot(): Boolean {
-                                    return try {
-                                        mHideRoot
-                                    } catch (e: Exception) {
-                                        Log.e(TAG, "Error checking hideRoot: ${e.message}")
-                                        false
-                                    }
-                                }
-
                                 override fun isEnableDaemonService(): Boolean {
                                     return try {
                                         mDaemonEnable
@@ -258,15 +212,6 @@ class BlackBoxLoader {
                                         mUseVpnNetwork
                                     } catch (e: Exception) {
                                         Log.e(TAG, "Error checking useVpnNetwork: ${e.message}")
-                                        false
-                                    }
-                                }
-
-                                override fun isDisableFlagSecure(): Boolean {
-                                    return try {
-                                        mDisableFlagSecure
-                                    } catch (e: Exception) {
-                                        Log.e(TAG, "Error checking disableFlagSecure: ${e.message}")
                                         false
                                     }
                                 }
